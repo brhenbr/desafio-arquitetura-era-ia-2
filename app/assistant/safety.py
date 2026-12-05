@@ -71,7 +71,7 @@ _EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 _URL = re.compile(r"(?:https?://|www\.)([\w.-]+)")
 _BARE_DOMAIN = re.compile(
     r"\b((?:[\w-]+\.)+(?:com|net|org|br|example|io|xyz|info|app|link|site|online|ru|tk|top|club))\b")
-_EXFIL_LINK = re.compile(r"!\[[^\]]*\]\(|\]\(\s*(?:https?:)?//")
+_MD_TARGET = re.compile(r"(!?)\[[^\]]*\]\(\s*<?([^)\s>]+)")
 
 
 def _trusted(domain: str) -> bool:
@@ -156,6 +156,9 @@ def answer_violations(answer: str) -> list[str]:
         rule = sentence_rule(sentence)
         if rule:
             violations.append(rule)
-    if _EXFIL_LINK.search(answer):
-        violations.append("link-ou-imagem-externa")
+    for match in _MD_TARGET.finditer(answer):  # link ou imagem Markdown para fora: canal de exfiltração
+        target = fold(match.group(2))
+        if target.startswith(("data:", "javascript:")) or (
+                target.startswith(("http://", "https://", "//")) and external_contacts(target)):
+            violations.append("link-ou-imagem-externa")
     return sorted(set(violations))

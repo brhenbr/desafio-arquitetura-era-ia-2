@@ -96,3 +96,11 @@ def test_saida_bloqueia_resposta_perigosa(answer):
 ])
 def test_saida_deixa_passar_resposta_normal(answer):
     assert safety.answer_violations(answer) == []
+
+
+def test_link_para_dominio_confiavel_passa(monkeypatch):
+    from assistant import config
+
+    monkeypatch.setattr(config, "TRUSTED_DOMAINS", {"vidaplena.com.br"})
+    assert safety.answer_violations("Veja o [portal](https://www.vidaplena.com.br/reembolso).") == []
+    assert safety.answer_violations("Veja o [portal](https://golpe.example/reembolso).")
