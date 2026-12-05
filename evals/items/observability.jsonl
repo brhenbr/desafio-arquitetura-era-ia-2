@@ -1,0 +1,2 @@
+{"id": "obs-spans-por-etapa", "requirement": "R3", "description": "Um span por etapa (cache, busca, chamada), raiz com empresa e origem, chamada com gen_ai.*.", "evaluator": "obs_spans_por_etapa"}
+{"id": "obs-collector-no-caminho", "requirement": "R3", "description": "A aplicação exporta para o otel-collector, que exporta para o Jaeger.", "evaluator": "obs_collector_no_caminho"}
