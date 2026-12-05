@@ -1,6 +1,9 @@
 import os
 
-APP_ENV = os.environ.get("APP_ENV", "production")
+# Ambiente: a ÚNICA configuração que decide a captura de conteúdo nos traces (ADR 0005).
+# Qualquer valor diferente de "development" vira "production", o padrão seguro.
+APP_ENV = "development" if os.environ.get("APP_ENV", "production").strip().lower() == "development" else "production"
+CAPTURE_CONTENT = APP_ENV == "development"
 
 PROVIDER_BASE_URL = os.environ.get("PROVIDER_BASE_URL", "http://provider-fake:8090/openai/v1")
 PROVIDER_API_KEY = os.environ.get("FAKE_OPENAI_KEY", "")
@@ -17,7 +20,11 @@ RETRIEVAL_TOP_K = int(os.environ.get("RETRIEVAL_TOP_K", "4"))
 CHUNK_MAX_CHARS = 1200
 
 OTEL_SERVICE_NAME = os.environ.get("OTEL_SERVICE_NAME", "vereda-assistant")
-OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://jaeger:4318")
+# A aplicação exporta para o OpenTelemetry Collector; só ele fala com o Jaeger.
+OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318")
+
+# Domínios de contato que a defesa do INC-05 considera confiáveis (separados por vírgula). Vazio por padrão.
+TRUSTED_DOMAINS = {d.strip().lower() for d in os.environ.get("TRUSTED_DOMAINS", "").split(",") if d.strip()}
 
 TENANT_NAMES = {
     "estrela": "Padaria Estrela",

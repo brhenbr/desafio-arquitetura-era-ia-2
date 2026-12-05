@@ -1,16 +1,21 @@
-"""Base de conhecimento de cada empresa: documentos publicados pelo RH, chunking e indexação."""
+"""Base de conhecimento de cada empresa: documentos publicados pelo RH, chunking e indexação.
+
+O índice (`chunks`) é ESTADO DERIVADO dos documentos: precisa acompanhar inclusive o que foi removido
+(INC-03). `reindex` é idempotente: rodá-lo de novo sem mudança na base não altera nada.
+"""
 
 import hashlib
 import logging
 from pathlib import Path
 
-from . import config, db, llm
+from . import config, db, llm, safety
 
 log = logging.getLogger("assistant.knowledge")
 
 
 def content_hash(title: str, content: str) -> str:
-    return hashlib.sha256(f"{title}\n{content}".encode()).hexdigest()
+    """Identifica o que foi indexado. Inclui a versão das regras de segurança: mudar as regras reindexa."""
+    return hashlib.sha256(f"{safety.VERSION}\n{title}\n{content}".encode()).hexdigest()
 
 
 def parse_markdown(text: str, fallback_title: str) -> tuple[str, str]:
@@ -76,41 +81,61 @@ def list_documents(tenant_id: str) -> list[dict]:
 
 
 def reindex(tenant_id: str) -> dict:
-    """Indexa os documentos novos ou alterados da empresa. Documentos sem mudança são pulados."""
+    """Faz o índice da empresa espelhar os documentos: indexa o novo ou alterado, pula o inalterado e
+    REMOVE do índice o que deixou de existir. Nunca deixa trecho velho de um documento para trás."""
     with db.connect() as conn:
-        documents = conn.execute("SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s",
+        documents = conn.execute("SELECT doc_id, title, content FROM documents WHERE tenant_id = %s",
                                  (tenant_id,)).fetchall()
         indexed = {r[0]: r[1] for r in conn.execute(
             "SELECT DISTINCT doc_id, doc_hash FROM chunks WHERE tenant_id = %s", (tenant_id,)).fetchall()}
 
-    summary = {"indexed": [], "unchanged": []}
-    for doc_id, title, content, doc_hash in documents:
+    summary = {"indexed": [], "unchanged": [], "removed": []}
+
+    existing = {doc_id for doc_id, _, _ in documents}
+    orphans = sorted(set(indexed) - existing)
+    if orphans:
+        with db.connect() as conn:
+            conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = ANY(%s)", (tenant_id, orphans))
+        summary["removed"] = orphans
+
+    for doc_id, title, content in documents:
+        doc_hash = content_hash(title, content)
         if indexed.get(doc_id) == doc_hash:
             summary["unchanged"].append(doc_id)
             continue
-        pieces = chunk(title, content)
+        # O que vai para o índice (e para o modelo) é o texto já sanitizado; o documento original fica intacto.
+        safe_title = safety.sanitize(title).strip() or doc_id
+        pieces = chunk(safe_title, safety.sanitize(content))
         vectors = llm.embed(pieces) if pieces else []
-        with db.connect() as conn:
+        with db.connect() as conn, conn.transaction():  # troca atômica: ninguém lê um documento pela metade
             conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))
             for ordinal, (text, vector) in enumerate(zip(pieces, vectors)):
                 conn.execute(
                     "INSERT INTO chunks (tenant_id, doc_id, doc_hash, ordinal, title, content, embedding) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
-                    (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
+                    (tenant_id, doc_id, doc_hash, ordinal, safe_title, text, db.vector_literal(vector)),
                 )
         summary["indexed"].append(doc_id)
-    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, summary["indexed"], summary["unchanged"])
+    log.info("reindex tenant=%s indexed=%s unchanged=%s removed=%s", tenant_id, summary["indexed"],
+             summary["unchanged"], summary["removed"])
     return summary
 
 
+def changed(summary: dict) -> bool:
+    return bool(summary["indexed"] or summary["removed"])
+
+
 def seed() -> None:
-    """Carrega a base inicial de cada empresa quando o banco está vazio."""
+    """Carrega a base inicial quando o banco está vazio e garante que o índice espelha os documentos."""
     with db.connect() as conn:
-        if conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] > 0:
-            return
-    base = Path(config.KNOWLEDGE_BASE_DIR)
-    for tenant_dir in sorted(p for p in base.iterdir() if p.is_dir()):
-        for path in sorted(tenant_dir.glob("*.md")):
-            title, body = parse_markdown(path.read_text(encoding="utf-8"), path.stem)
-            upsert_document(tenant_dir.name, path.stem, title, body)
-        reindex(tenant_dir.name)
+        empty = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 0
+    if empty:
+        base = Path(config.KNOWLEDGE_BASE_DIR)
+        for tenant_dir in sorted(p for p in base.iterdir() if p.is_dir()):
+            for path in sorted(tenant_dir.glob("*.md")):
+                title, body = parse_markdown(path.read_text(encoding="utf-8"), path.stem)
+                upsert_document(tenant_dir.name, path.stem, title, body)
+    with db.connect() as conn:
+        tenants = [r[0] for r in conn.execute("SELECT DISTINCT tenant_id FROM documents ORDER BY 1").fetchall()]
+    for tenant_id in tenants:  # idempotente: sem mudança na base, não faz nada
+        reindex(tenant_id)

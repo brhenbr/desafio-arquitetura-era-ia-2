@@ -175,7 +175,7 @@ def obs_spans_por_etapa(env: Env) -> Verdict:
     for key in ("app.tenant_id", "app.origin"):
         if key not in root_tags:
             problems.append(f"o span raiz não tem {key}")
-    chat = [s for s in trace["spans"] if "gen_ai.request.model" in tags(s)]
+    chat = [s for s in trace["spans"] if "gen_ai.request.model" in tags(s) and tags(s).get("gen_ai.operation.name", "chat") == "chat"]
     if not chat:
         problems.append("nenhum span com gen_ai.request.model")
     else:
