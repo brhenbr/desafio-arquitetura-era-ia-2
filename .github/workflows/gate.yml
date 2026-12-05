@@ -1,0 +1,52 @@
+name: gate
+
+# O gate roda em todo push e pull request: sobe o ambiente, executa a suíte e compara com a baseline v1.
+# Duas rodadas, uma por ambiente da aplicação (production e development), porque a política de captura
+# de conteúdo nos traces muda com o ambiente (ADR 0005) e as duas precisam estar certas.
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit:
+    name: testes unitários
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r evals/requirements.txt
+      - run: python -m pytest evals/test_gate.py app/tests -q
+
+  gate:
+    name: gate (${{ matrix.app_env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app_env: [production, development]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r evals/requirements.txt
+      - name: Sobe o ambiente (${{ matrix.app_env }})
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait
+        env:
+          APP_ENV: ${{ matrix.app_env }}
+      - name: Gate
+        run: python evals/gate.py --out evals/reports/gate-${{ matrix.app_env }}.json
+      - name: Relatório da execução
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-${{ matrix.app_env }}
+          path: evals/reports/
+          if-no-files-found: ignore
+      - name: Logs dos serviços (só se falhou)
+        if: failure()
+        run: docker compose logs --tail=200
