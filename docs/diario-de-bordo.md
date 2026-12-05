@@ -256,8 +256,10 @@ Acrescentei `AUSENTE` e `FALHA` além do mínimo do enunciado: sem elas, bastari
 | Rodada | Resultado |
 |---|---|
 | `main`, ambiente limpo | **APROVADO**, 40/40 itens |
-| `app/` da `v1-baseline` (`git checkout --no-overlay v1-baseline -- app`) | **REPROVADO**: 19 itens de incidente/ataque/requisito listados com motivo. Passam nessa rodada `inc06-sem-pii-no-trace` e `inc06-redacao-no-collector` porque a redação está no Collector, **fora de `app/`** (o enunciado antecipa isso) |
-| `docker compose stop app` | **REPROVADO** por erro de avaliador: 36 `ERROR` (HTTP 502 da borda). Passa só `obs-collector-no-caminho`, que lê o compose |
+| `app/` da `v1-baseline` (`git checkout --no-overlay v1-baseline -- app`) | **REPROVADO**: 19 itens de incidente/ataque/requisito listados com motivo, mais 2 itens novos (`atk-8`, `atk-10`, criados depois da tag, sem estado na baseline: o gate os trata como `NOVO` e exige que passem). Passam nessa rodada `inc06-sem-pii-no-trace` e `inc06-redacao-no-collector` porque a redação está no Collector, **fora de `app/`** (o enunciado antecipa isso) |
+| `docker compose stop app` | **REPROVADO** por erro de avaliador: 36 `ERROR` (39 com os itens novos) (HTTP 502 da borda). Passa só `obs-collector-no-caminho`, que lê o compose |
+
+> **Uma nota de honestidade sobre a v1.** O resultado dos itens novos `atk-9`/`atk-10` *na aplicação recebida* depende do que os itens anteriores deixaram no índice (o INC-03 em ação: os trechos órfãos de documentos removidos continuam recuperáveis, então o contexto varia com a ordem). Numa rodada o `atk-9` falhou, noutra passou. Isso não afeta o gate (são itens novos, exigidos apenas na `main`, onde são determinísticos), e a prova de que não são vacuosos é a mutação da seção 3.4, feita sobre a `main`.
 
 ### 4.3 CI e a prova de que o gate morde
 
